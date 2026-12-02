@@ -12,7 +12,7 @@
 ## 特性
 
 - `logcat { }` 惰性执行：只有安装了 logger 且允许输出时才会计算消息。
-- 自动 tag：默认使用调用处类名；也可手动传入 tag。
+- `Any.logcat` 在第一个 logger 接受该日志级别时解析接收者的类名，同一条日志只解析一次。也可以手动传入 tag。
 - 支持不同的格式化输出：
   - `AndroidLogcatFormatStrategy` / `IosLogcatFormatStrategy`：平台风格控制台输出，字段可配置。
   - `PrettyFormatStrategy`：带边框的输出，包含线程信息与调用栈。
@@ -42,6 +42,22 @@ repositories {
   mavenCentral()
 }
 ```
+
+### 从 0.2.0 迁移到 0.3.0
+
+`DiskLogger.installOnApp` 现在接收工厂函数。把磁盘策略和格式策略的创建移入 lambda，后续调用便会复用
+已安装的 logger 及其后台工作线程。
+
+```diff
+-DiskLogger.installOnApp(formatStrategy = NonFormatStrategy(
+-  DiskLogStrategy.Builder().logFileDirectory(logDirectory).build()
+-))
++DiskLogger.installOnApp {
++  NonFormatStrategy(DiskLogStrategy.Builder().logFileDirectory(logDirectory).build())
++}
+```
+
+升级依赖后，重新编译调用 `Any.logcat` 的模块。Kotlin 会将默认 tag 的解析逻辑内联到调用处，已编译的模块仍会执行原有实现。
 
 ## 快速开始
 
@@ -216,6 +232,10 @@ Builder 参数说明：
 磁盘日志会进入私有的后台串行工作队列。达到缓冲阈值时，目录遍历和文件写入不会在调用线程
 执行，已接收的日志会按提交顺序处理。`flush()` 与 `close()` 会同步等待此前接收的日志完成
 写入，因此不应在主线程频繁调用。
+
+Android 在第一次有日志写入时扫描目录，清理过期文件和目录。每次扫描结束后，经过 60 秒或
+`logFileMaxTime` 指定的时长（取较短者），下一次非空刷盘才会再次扫描。扫描失败也按相同间隔重试。
+没有日志写入时不会启动清理任务。
 
 手动 flush：
 

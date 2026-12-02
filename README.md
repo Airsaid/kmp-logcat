@@ -13,7 +13,7 @@ formatting, disk logging, and tag inference.
 ## Features
 
 - `logcat { }` is lazy: message blocks run only when a logger is installed and loggable.
-- Automatic tag from the call site class name (with an overload for explicit tags).
+- `Any.logcat` resolves the receiver's class name once per message, when the first logger accepts its priority. You can also pass an explicit tag.
 - Supports different formatted outputs:
   - `AndroidLogcatFormatStrategy` / `IosLogcatFormatStrategy`: platform-style console output with configurable fields.
   - `PrettyFormatStrategy`: bordered output with thread info and call stack.
@@ -43,6 +43,23 @@ repositories {
   mavenCentral()
 }
 ```
+
+### Migrating from 0.2.0 to 0.3.0
+
+`DiskLogger.installOnApp` now takes a factory. Move construction of the disk and format strategies
+inside the lambda so subsequent calls reuse the installed logger and its worker.
+
+```diff
+-DiskLogger.installOnApp(formatStrategy = NonFormatStrategy(
+-  DiskLogStrategy.Builder().logFileDirectory(logDirectory).build()
+-))
++DiskLogger.installOnApp {
++  NonFormatStrategy(DiskLogStrategy.Builder().logFileDirectory(logDirectory).build())
++}
+```
+
+Recompile modules that call `Any.logcat` after upgrading. Kotlin inlines the default tag lookup into
+each call site, so previously compiled callers still use their original implementation.
 
 ## Quick start
 
@@ -220,6 +237,11 @@ Disk log calls are queued on a private serial background worker. Threshold-based
 perform directory traversal or file writes on the calling thread, and accepted logs are processed
 in submission order. `flush()` and `close()` synchronously wait for previously accepted logs to be
 written, so avoid calling them frequently from the main thread.
+
+On Android, the first nonempty flush scans the log directory for expired entries. After each scan
+finishes, cleanup waits for the shorter of 60 seconds and `logFileMaxTime`, then scans on the next
+nonempty flush. Failed scans follow the same retry interval. Cleanup stays idle while there is
+nothing to write.
 
 Manual flush:
 
