@@ -16,7 +16,7 @@ permissions:
 
 jobs:
   release-please:
-    runs-on: macos-14
+    runs-on: macos-latest
 
     steps:
       - name: Run Release Please

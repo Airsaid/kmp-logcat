@@ -4,6 +4,7 @@ import kotlin.test.AfterTest
 import kotlin.test.BeforeTest
 import kotlin.test.Test
 import kotlin.test.assertEquals
+import kotlin.test.assertSame
 
 class LogcatMessageEvaluationTest {
 
@@ -43,6 +44,7 @@ class LogcatMessageEvaluationTest {
     assertEquals(1, evaluationCount)
     assertEquals(listOf("message-1"), first.messages)
     assertEquals(listOf("message-1"), second.messages)
+    assertSame(first.tags.single(), second.tags.single())
   }
 
   @Test
@@ -75,10 +77,12 @@ class LogcatMessageEvaluationTest {
     private val isLoggable: Boolean = true,
   ) : LogcatLogger {
     val messages = mutableListOf<String>()
+    val tags = mutableListOf<String>()
 
     override fun isLoggable(priority: LogPriority) = isLoggable
 
     override fun log(priority: LogPriority, tag: String, message: String) {
+      tags += tag
       messages += message
     }
   }

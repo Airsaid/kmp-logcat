@@ -16,6 +16,7 @@ import java.io.FileWriter
 import java.io.IOException
 import java.util.concurrent.CountDownLatch
 import java.util.concurrent.Executors
+import java.util.concurrent.TimeUnit
 
 /**
  * The log strategy that writes the log to the disk.
@@ -48,11 +49,13 @@ class DiskLogStrategy private constructor(builder: Builder) : LogStrategy {
   private val maxSize = builder.maxSize
   private val maxSizeResolver = builder.maxSizeResolver
   private val maxTime = builder.maxTime
+  private val cleanupIntervalNanos = TimeUnit.MILLISECONDS.toNanos(maxTime.coerceIn(0L, 60_000L))
   private val bufferMaxSize = builder.bufferMaxSize
 
   private val writeMutex = Mutex()
   private val bufferedLogs = ArrayList<BufferedLog>()
   private var bufferedSize = 0
+  private var lastCleanupFinishedNanos: Long? = null
   private val closeLock = Any()
   private var state = State.OPEN
   private var closeJob: Job? = null
@@ -176,7 +179,7 @@ class DiskLogStrategy private constructor(builder: Builder) : LogStrategy {
     if (bufferedLogs.isEmpty()) return
 
     val logFolder = File(directory)
-    deleteExpiredLogFiles(logFolder)
+    cleanUpIfDue(logFolder)
 
     val resolvedMaxSize = maxSizeResolver.resolveMaxSize(logFolder, maxSize)
     val bufferMap = LinkedHashMap<File, StringBuilder>()
@@ -255,14 +258,26 @@ class DiskLogStrategy private constructor(builder: Builder) : LogStrategy {
     return handler
   }
 
-  private fun deleteExpiredLogFiles(logFolder: File) {
-    val logFiles = logFolder.listFiles()
-    if (logFiles == null || logFiles.isEmpty()) return
+  private fun cleanUpIfDue(logFolder: File) {
+    val lastCleanup = lastCleanupFinishedNanos
+    if (lastCleanup != null && System.nanoTime() - lastCleanup < cleanupIntervalNanos) return
+
+    try {
+      deleteExpiredLogFiles(logFolder, System.currentTimeMillis())
+    } catch (e: SecurityException) {
+      Log.e(TAG, "Clean up expired log files failed.", e)
+    } finally {
+      lastCleanupFinishedNanos = System.nanoTime()
+    }
+  }
+
+  private fun deleteExpiredLogFiles(logFolder: File, nowMillis: Long) {
+    val logFiles = logFolder.listFiles() ?: return
 
     for (logFile in logFiles) {
       if (!logFile.exists()) continue
 
-      val isExpired = logFile.lastModified() + maxTime < System.currentTimeMillis()
+      val isExpired = nowMillis - logFile.lastModified() > maxTime
       if (isExpired) {
         if (logFile.isFile) {
           if (!logFile.delete()) {
@@ -274,7 +289,7 @@ class DiskLogStrategy private constructor(builder: Builder) : LogStrategy {
           }
         }
       } else if (logFile.isDirectory) {
-        deleteExpiredLogFiles(logFile)
+        deleteExpiredLogFiles(logFile, nowMillis)
       }
     }
   }

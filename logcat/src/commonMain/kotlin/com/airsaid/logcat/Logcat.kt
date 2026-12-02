@@ -13,10 +13,9 @@ import com.airsaid.logcat.LogPriority.DEBUG
  *
  * The priority defaults to [LogPriority.DEBUG].
  *
- * The tag defaults to the class name of the log call site, without any extra runtime cost. This works
- * because [logcat] is an inlined extension function of [Any] and has access to [this] from which
- * it can extract the class name. If logging from a standalone function which has no [this], use the
- * [logcat] overload which requires a tag parameter.
+ * The default tag comes from the receiver's class name. It is resolved when the first logger accepts
+ * the priority and reused for other loggers. From a standalone function without a receiver, use the
+ * [logcat] overload that takes a tag.
  *
  * The [logcat] function does not take a [Throwable] parameter. Instead, the library provides
  * a Throwable extension function: [Throwable.asLog] which returns a loggable string.
@@ -58,10 +57,12 @@ inline fun Any.logcat(
   tag: String? = null,
   message: () -> String
 ) {
+  var resolvedTag = tag
   var evaluatedMessage: String? = null
   for (logger in LogcatLogger.loggerArray) {
     if (logger.isLoggable(priority)) {
-      val tagOrCaller = tag ?: outerClassSimpleNameInternalOnlyDoNotUseKThxBye()
+      val tagOrCaller = resolvedTag
+        ?: outerClassSimpleNameInternalOnlyDoNotUseKThxBye().also { resolvedTag = it }
       val messageValue = evaluatedMessage ?: message().also { evaluatedMessage = it }
       logger.log(priority, tagOrCaller, messageValue)
     }

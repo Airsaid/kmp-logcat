@@ -25,6 +25,77 @@ class DiskLogStrategyOrderingTest {
   }
 
   @Test
+  fun cleanupRunsOnlyOnNonemptyFlushAndSkipsRepeatedScans() {
+    val directory = createTempDirectory("logcat-cleanup")
+    val logFile = File(directory, "current.log")
+    val strategy = track(DiskLogStrategy.Builder()
+      .logFileDirectory(directory.path)
+      .logFileGenerator(FixedLogFileGenerator(logFile))
+      .build())
+    val expired = File(directory, "expired.log")
+    createExpiredFile(expired)
+    strategy.flush()
+    assertTrue(expired.exists())
+
+    strategy.log(LogPriority.INFO, "Test", "first\n")
+    strategy.flush()
+    assertFalse(expired.exists())
+
+    createExpiredFile(expired)
+    strategy.log(LogPriority.INFO, "Test", "second\n")
+    strategy.close()
+    assertTrue(expired.exists())
+    assertEquals("first\nsecond\n", logFile.readText())
+  }
+
+  @Test
+  fun failedCleanupWaitsForIntervalBeforeScanningAgain() {
+    val directory = File(createTempDirectory("logcat-cleanup-retry"), "logs")
+    val logFile = File(directory, "current.log")
+    val strategy = track(DiskLogStrategy.Builder()
+      .logFileDirectory(directory.path)
+      .logFileGenerator(FixedLogFileGenerator(logFile))
+      .build())
+
+    strategy.log(LogPriority.INFO, "Test", "first\n")
+    strategy.flush() // The generator creates the directory after the first scan failed to list it.
+    val expired = File(directory, "expired.log")
+    createExpiredFile(expired)
+    strategy.log(LogPriority.INFO, "Test", "second\n")
+    strategy.flush()
+
+    assertTrue(expired.exists())
+    assertEquals("first\nsecond\n", logFile.readText())
+  }
+
+  @Test
+  fun failedCleanupRetriesOnNonemptyFlushAfterShortRetentionInterval() {
+    val directory = File(createTempDirectory("logcat-short-retention"), "logs")
+    val retentionMillis = 20L
+    val strategy = track(DiskLogStrategy.Builder()
+      .logFileDirectory(directory.path)
+      .logFileGenerator(FixedLogFileGenerator(File(directory, "current.log")))
+      .logFileMaxTime(retentionMillis)
+      .build())
+    strategy.log(LogPriority.INFO, "Test", "first\n")
+    strategy.flush()
+    val expired = File(directory, "expired.log")
+    createExpiredFile(expired)
+
+    Thread.sleep(retentionMillis + 10)
+    strategy.flush()
+    assertTrue(expired.exists())
+    strategy.log(LogPriority.INFO, "Test", "second\n")
+    strategy.flush()
+    assertFalse(expired.exists())
+  }
+
+  private fun createExpiredFile(file: File) {
+    file.writeText("old")
+    assertTrue(file.setLastModified(1_000L))
+  }
+
+  @Test
   fun preservesLogOrderAndFlushesPreviouslyAcceptedLogs() {
     val directory = createTempDirectory("logcat-order")
     val logFile = File(directory, "test.log")
